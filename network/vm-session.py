@@ -163,6 +163,7 @@ for p in task-xfce-desktop lightdm xserver-xorg-video-all \
     dpkg -s "$p" >/dev/null 2>&1 || need=1
 done
 uname -r | grep -q -- '-cloud-amd64$' && need=1
+[ -x /usr/bin/terminal9 ] || need=1
 [ "$need" = 1 ] || exit 0
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
