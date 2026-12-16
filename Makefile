@@ -22,7 +22,7 @@ shell/blesh/ble.sh: $(BLSH_ARCHIVE) $(BLSH_PATCH)
 	touch $@
 
 install: terminal9
-	for name in 9private 9clear 9sandbox 9vm 9vm-gui 9vmopen 9vmdelete 9vmpause 9netns 9sandbox-net 9save 9open 9delete; do install -Dm755 network/pane-command "$(DESTDIR)$(PREFIX)/bin/$$name"; done
+	for name in 9private 9clear 9sandbox 9vm 9vm-gui 9vmopen 9vmdelete 9vmpause 9pause 9netns 9sandbox-net 9save 9open 9delete; do install -Dm755 network/pane-command "$(DESTDIR)$(PREFIX)/bin/$$name"; done
 	install -Dm755 shell/9ram "$(DESTDIR)$(PREFIX)/bin/9ram"
 	install -Dm755 shell/9paste "$(DESTDIR)$(PREFIX)/bin/9paste"
 	install -Dm755 shell/9gui "$(DESTDIR)$(PREFIX)/bin/9gui"

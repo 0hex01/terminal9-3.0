@@ -58,6 +58,7 @@ commands = {
     "9vmopen": {"": "vm-open"},
     "9vmdelete": {"": "vm-delete"},
     "9vmpause": {"": "vm-pause"},
+    "9pause": {"": "vm-pause"},
     "9vm": {"": "vm"},
     "9vm-gui": {"": "vm-gui"},
     "9private": {"on": "private-on", "off": "private-off",
@@ -100,7 +101,7 @@ Terminal9 VM commands — host side (control this VM from inside it)
   9delete            Delete a saved VM disk after confirmation
   9vmopen            Open or resume a saved VM from a host pane
   9vmdelete          Permanently delete a saved VM disk
-  9vmpause           Name + snapshot this VM (RAM and device state) and
+  9vmpause / 9pause  Name + snapshot this VM (RAM and device state) and
                      return the host pane to a regular shell; reopen with
                      9vmopen — paused VMs show (paused) in the open list
   9vm / 9vm-gui      This pane already runs a VM — no-op inside a guest
@@ -443,7 +444,7 @@ runcmd:
   - [systemctl, enable, serial-getty@ttyS0.service]
   - [systemctl, enable, getty@tty1.service]
   - [systemctl, enable, terminal9-desktop-setup.service]
-  - [bash, -lc, "for c in 9clear 9save 9open 9delete 9vmopen 9vmdelete 9vmpause 9vm 9vm-gui 9private; do ln -sf /usr/local/bin/terminal9-vm-control /usr/local/bin/$c; done"]
+  - [bash, -lc, "for c in 9clear 9save 9open 9delete 9vmopen 9vmdelete 9vmpause 9pause 9vm 9vm-gui 9private; do ln -sf /usr/local/bin/terminal9-vm-control /usr/local/bin/$c; done"]
   - [bash, -lc, "udevadm control --reload-rules; udevadm trigger --subsystem-match=virtio-ports"]
   - [mkdir, -p, /home/terminal9/Documents, /home/terminal9/Downloads, /home/terminal9/Projects, /home/terminal9/Workspace]
   - [chown, -R, terminal9:terminal9, /home/terminal9]
