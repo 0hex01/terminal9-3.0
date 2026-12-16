@@ -34,6 +34,7 @@ assert "terminal9_vm_ready" in config
 assert "package_update: true" in config
 assert "9vmpause" in config
 assert "9vm-gui" in config
+assert "9vmpause 9vm 9vm-gui" in config
 assert "preserve_sources_list: true" in config
 assert "http://deb.debian.org/debian" in config
 assert "http://security.debian.org/debian-security" in config
@@ -45,12 +46,13 @@ assert "sudo apt update" in config and "sudo apt install package" in config
 net_config = vm.network_config().lower()
 assert "renderer: networkd" in net_config
 assert 'name: "en*"' in net_config and "dhcp4: true" in net_config
-assert vm.PREPARED_NAME.endswith("-v6.qcow2")
-assert vm.INSTANCE_ID == "terminal9-headless-v6"
-assert vm.GUI_PREPARED_NAME.endswith("desktop-v5.qcow2")
-assert vm.GUI_INSTANCE_ID == "terminal9-desktop-v5"
+assert vm.PREPARED_NAME.endswith("-v7.qcow2")
+assert vm.INSTANCE_ID == "terminal9-headless-v7"
+assert vm.GUI_PREPARED_NAME.endswith("desktop-v6.qcow2")
+assert vm.GUI_INSTANCE_ID == "terminal9-desktop-v6"
 assert vm.CONTROL_CODES["vm-pause"] == b"U"
 assert vm.CONTROL_CODES["vm-gui"] == b"G"
+assert vm.CONTROL_CODES["vm"] == b"M"
 
 gui_config = vm.cloud_config(gui=True).lower()
 assert "lightdm" in gui_config and "autologin-user=terminal9" in gui_config
@@ -60,7 +62,9 @@ assert "terminal9-desktop-setup" in config
 assert "terminal9-desktop-setup" in gui_config
 assert "opt/terminal9.gui" in config
 assert "0hex01.github.io/0hex01-apt-repo" in gui_config
-assert "install, -y, terminal9" in gui_config
+assert "terminal9-guest-install" in gui_config
+assert "opt/terminal9.payload" in gui_config
+assert "libvte-2.91-0" in gui_config
 assert "9help" in config and "9help" in gui_config
 # headless config references the tools only inside the self-upgrade script
 assert vm.PAUSE_TAG == "terminal9-migration-v2"
@@ -95,6 +99,13 @@ assert "qemu-xhci" in gui_command and "usb-tablet" in gui_command
 assert "virtio-tablet-pci" in gui_command and "virtio-keyboard-pci" in gui_command
 assert gui_command[gui_command.index("-vga") + 1] == "none"
 assert "virtio-vga,xres=1280,yres=800" in gui_command
+assert "name=opt/terminal9.payload,file=/tmp/t9.tgz" not in gui_command
+with patch.object(vm, "require_tool", side_effect=lambda name: f"/usr/bin/{name}"), \
+     patch.object(vm.os, "access", return_value=False):
+    gui_command = vm.qemu_base_args(
+        "test-vm", "/tmp/terminal9-test.qcow2", key_file=test_key, gui=True,
+        payload="/tmp/t9.tgz")
+assert "name=opt/terminal9.payload,file=/tmp/t9.tgz" in gui_command
 assert "encrypted" in vm.DISK_NAME
 print("PASS: VM has path-aware Debian guest setup, DHCP/APT, signal-safe serial, and encrypted disks")
 

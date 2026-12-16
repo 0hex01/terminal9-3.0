@@ -67,6 +67,11 @@ package: network/enter
 	install -Dm755 network/enter "$(CURDIR)/pkg/usr/libexec/terminal9-network/enter"
 	install -d "$(CURDIR)/pkg/etc/systemd/system"
 	install -m644 network/terminal9-network.socket network/terminal9-network@.service "$(CURDIR)/pkg/etc/systemd/system/"
+	install -Dm644 "$(CURDIR)/pkg/DEBIAN/postinst" "$(CURDIR)/pkg/usr/share/terminal9/guest-postinst"
+	rm -f "$(CURDIR)/pkg/usr/share/terminal9/guest-payload.tar.gz"
+	tar -C "$(CURDIR)/pkg" --owner=0 --group=0 -czf "$(CURDIR)/guest-payload.tar.gz" usr etc
+	install -Dm644 "$(CURDIR)/guest-payload.tar.gz" "$(CURDIR)/pkg/usr/share/terminal9/guest-payload.tar.gz"
+	rm -f "$(CURDIR)/guest-payload.tar.gz"
 	dpkg-deb --root-owner-group --build pkg .
 
 tests/selection: tests/selection.cpp terminal9.cpp history_crypto.hpp history_store.hpp plugins/terminal9-native-plugin.h

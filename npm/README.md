@@ -21,7 +21,7 @@ launchers reload in the current pane, and `delete plugins` removes registered
 native modules, helpers, and plugin-specific configuration data. Version
 2.8.11 asks for confirmation before running a command line that looks like it
 contains a secret, and fixes history sync so every command from a multi-line
-paste is filtered and saved. Version 2.8.19 lets a plugin declare its pane's
+paste is filtered and saved. Version 2.8.20 lets a plugin declare its pane's
 network posture — gate on/off or a private pane that leaves no broker log —
 via environment markers (see [`NETWORK.md`](NETWORK.md)).
 
@@ -32,7 +32,7 @@ integration, and the privileged network broker, and declares its own
 dependencies:
 
 ```sh
-sudo apt install ./terminal9_2.8.19_amd64.deb
+sudo apt install ./terminal9_2.8.20_amd64.deb
 ```
 
 That single command installs everything and activates the network broker
@@ -259,7 +259,7 @@ sudo apt install build-essential pkg-config libgtk-3-dev libvte-2.91-dev \
   qemu-system-x86 qemu-utils genisoimage ca-certificates
 make
 ./terminal9
-make package   # builds terminal9_2.8.19_amd64.deb
+make package   # builds terminal9_2.8.20_amd64.deb
 ```
 
 For source installs that need the network broker without the deb, run

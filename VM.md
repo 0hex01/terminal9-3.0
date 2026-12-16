@@ -3,9 +3,11 @@
 `9vm` replaces the current pane with a headless Debian 13 virtual machine.
 The guest's serial console runs in the pane. `9vm-gui` provisions a desktop
 variant instead: the same guest plus XFCE, LightDM auto-login to the
-`terminal9` desktop, and the Terminal9 package installed from the maintainer
-APT repository — QEMU's GTK display window shows the desktop, and the
-serial console still runs in the pane. Each variant has its own prepared
+`terminal9` desktop, and Terminal9 itself installed from a payload tarball
+the host passes through a QEMU `fw_cfg` file — version-matched to the host
+package, with the maintainer APT repository as a fallback — so the guest's
+own Terminal9 has the full `9help` command set. QEMU's GTK display window
+shows the desktop, and the serial console still runs in the pane. Each variant has its own prepared
 base, so headless VMs stay small and provision quickly.
 
 `9vm-gui` also passes a firmware flag the guest can read; a baked-in
@@ -28,7 +30,11 @@ is started.
 Terminal9 downloads Debian's generic-cloud qcow2 image and verifies it against
 Debian's published SHA-512 manifest. Cloud-init prepares a guest with a
 `terminal9` account, passwordless `sudo`, console auto-login, and Terminal9's
-restricted host-control commands. The `root` account password is `toor`. The image download is about 330 MiB and may
+host-control commands (`9save`, `9open`, `9delete`, `9vmopen`, `9vmdelete`,
+`9vmpause`, `9vm`, `9vm-gui`, `9clear`, `9private`, `9help`) — run in the
+serial console they drive the host pane over the virtio control port, and
+inside the guest's own Terminal9 the pane-local commands act on the guest
+pane instead. The `root` account password is `toor`. The image download is about 330 MiB and may
 take several minutes.
 
 The prepared guest configures DHCP on its QEMU network interface and installs
@@ -62,10 +68,10 @@ copy-on-write disk in `~/.local/share/terminal9/vms/`.
 - Run `9open` in a VM pane to select a different saved VM.
 - Run `9vmopen` from any pane to start a saved VM directly.
 - Run `9vmpause` inside a VM (or from the pane's host shell) to save
-  RAM/device state, stop QEMU, and return to a regular pane. `9vmopen`
-  resumes directly to the frozen state — no boot. An unsaved VM is kept
-  automatically under its generated name, and paused VMs show `(paused)`
-  in the open list.
+  RAM/device state, stop QEMU, and return to a regular pane. An unsaved VM
+  prompts for a name first (the same dialog `9save` opens); `9vmopen`
+  resumes directly to the frozen state — no boot. Paused VMs show
+  `(paused)` in the open list.
 - Run `9delete` in a VM or `9vmdelete` from any pane to delete a saved disk,
   after confirmation.
 

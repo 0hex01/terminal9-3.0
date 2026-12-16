@@ -23,10 +23,10 @@ import urllib.request
 
 IMAGE_NAME = "debian-13-genericcloud-amd64.qcow2"
 IMAGE_ROOT = "https://cloud.debian.org/images/cloud/trixie/latest"
-PREPARED_NAME = "terminal9-debian13-headless-v6.qcow2"
-INSTANCE_ID = "terminal9-headless-v6"
-GUI_PREPARED_NAME = "terminal9-debian13-desktop-v5.qcow2"
-GUI_INSTANCE_ID = "terminal9-desktop-v5"
+PREPARED_NAME = "terminal9-debian13-headless-v7.qcow2"
+INSTANCE_ID = "terminal9-headless-v7"
+GUI_PREPARED_NAME = "terminal9-debian13-desktop-v6.qcow2"
+GUI_INSTANCE_ID = "terminal9-desktop-v6"
 DISK_NAME = "terminal9-vm-encrypted.qcow2"
 LEGACY_DISK_NAME = "terminal9-vm.qcow2"
 DISK_SIZE = "24G"
@@ -42,7 +42,7 @@ SECRET_ID = "terminal9-vm-key"
 CONTROL_CODES = {
     "clear": b"C", "save": b"V", "open": b"O", "delete": b"D",
     "vm-open": b"Q", "vm-delete": b"X",
-    "vm-pause": b"U", "vm-gui": b"G",
+    "vm-pause": b"U", "vm-gui": b"G", "vm": b"M",
     "private-on": b"P", "private-off": b"p", "private-status": b"?",
 }
 
@@ -58,11 +58,20 @@ commands = {
     "9vmopen": {"": "vm-open"},
     "9vmdelete": {"": "vm-delete"},
     "9vmpause": {"": "vm-pause"},
+    "9vm": {"": "vm"},
     "9vm-gui": {"": "vm-gui"},
     "9private": {"on": "private-on", "off": "private-off",
                  "status": "private-status"},
 }
+# Pane-local commands act on the guest's own Terminal9 pane when run inside
+# one (TERMINAL9_PANE_SOCKET is set there); on the serial console they reach
+# the host pane through the virtio control bridge below.
+pane_local = {"9clear", "9private"}
 name = os.path.basename(sys.argv[0])
+local = "/usr/bin/" + name
+if name in pane_local and os.environ.get("TERMINAL9_PANE_SOCKET") \
+        and os.path.exists(local):
+    os.execv(local, [name] + sys.argv[1:])
 args = commands.get(name)
 action = sys.argv[1] if len(sys.argv) == 2 else ""
 if args is None or action not in args or len(sys.argv) > 2:
@@ -84,26 +93,58 @@ finally:
 
 GUEST_HELP = r"""#!/bin/sh
 cat <<'HELP'
-Terminal9 VM commands
+Terminal9 VM commands — host side (control this VM from inside it)
 
-  9help              Show this reference
-  9clear             Clear the pane screen and scrollback
   9save              Save this VM disk by name (name/overwrite dialog)
-  9open              Open a different saved VM in the pane
+  9open              Open a different saved VM in the host pane
   9delete            Delete a saved VM disk after confirmation
   9vmopen            Open or resume a saved VM from a host pane
   9vmdelete          Permanently delete a saved VM disk
-  9vmpause           Freeze RAM/device state and return the pane to a
-                     regular shell; reopen with 9vmopen — paused VMs
-                     show (paused) in the open list
-  9vm-gui            Start a GUI VM from a host pane (this VM is already
-                     running, so it is a no-op inside a guest)
-  9private on|off|status   Toggle private output marking for this pane
+  9vmpause           Name + snapshot this VM (RAM and device state) and
+                     return the host pane to a regular shell; reopen with
+                     9vmopen — paused VMs show (paused) in the open list
+  9vm / 9vm-gui      This pane already runs a VM — no-op inside a guest
+  9clear             Clear the screen (guest Terminal9 pane, or the host
+                     pane from the serial console)
+  9private on|off|status   Private output for the guest/host pane
   exit               Shut down the VM and return to a regular shell
+
+Terminal9 inside the VM (GUI guests ship with Terminal9 installed)
+
+  terminal9          Launch the guest's own Terminal9 — inside its panes
+                     the usual commands work locally: 9history, 9paste,
+                     9sandbox, 9netns, 9sandbox-net, 9ram, 9signed-*,
+                     9gui, plus the shortcuts from the host 9help
+  9apt / 9install    Sandbox package helpers (inside a guest sandbox)
 
   Consoles auto-login as terminal9 (passwordless sudo).
   Direct console login is also available as: root / toor
 HELP
+"""
+
+# terminal9-guest-install: prefer the Terminal9 payload the host
+# the opt/terminal9.payload fw_cfg file (built by `make package`, version-
+# matched to the host); fall back to the 0hex01 apt repository.
+GUEST_T9_INSTALL = r"""#!/bin/sh
+raw=/sys/firmware/qemu_fw_cfg/by_name/opt/terminal9.payload/raw
+if [ -f "$raw" ] && [ ! -x /usr/bin/terminal9 ]; then
+    cat "$raw" > /tmp/t9-payload.tar.gz
+    tar -xzf /tmp/t9-payload.tar.gz -C / || true
+    rm -f /tmp/t9-payload.tar.gz
+    ldconfig 2>/dev/null || true
+    if [ -f /usr/share/terminal9/guest-postinst ]; then
+        sh /usr/share/terminal9/guest-postinst configure || true
+    fi
+fi
+if [ ! -x /usr/bin/terminal9 ]; then
+    install -d -m 0755 /etc/apt/keyrings
+    curl -fsSL https://0hex01.github.io/0hex01-apt-repo/0hex01.gpg \
+        -o /etc/apt/keyrings/0hex01.gpg && chmod 0644 /etc/apt/keyrings/0hex01.gpg
+    printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/0hex01.gpg] https://0hex01.github.io/0hex01-apt-repo stable main\n' \
+        > /etc/apt/sources.list.d/0hex01.list
+    apt-get update
+    apt-get install -y terminal9 || true
+fi
 """
 
 # Self-upgrade service: when the host launches this guest with a display
@@ -126,21 +167,18 @@ uname -r | grep -q -- '-cloud-amd64$' && need=1
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y curl ca-certificates task-xfce-desktop lightdm \
-    xserver-xorg-video-all xserver-xorg-input-libinput linux-image-amd64
+    xserver-xorg-video-all xserver-xorg-input-libinput linux-image-amd64 \
+    libvte-2.91-0 libwebkit2gtk-4.1-0 libgnutls30t64 python3-gi \
+    gir1.2-gtk-3.0 python3-cryptography python3-netfilterqueue nftables \
+    iproute2 passt bubblewrap libcap2-bin
 # Swap off the driverless cloud kernel; the running kernel keeps working
 # until the reboot below. The debconf pre-answer is required — removing
 # the running kernel otherwise defaults to abort.
 for p in $(dpkg-query -W 'linux-image-*-cloud-amd64' 2>/dev/null | cut -f1); do
-    echo "$p $p/postrm/removing-running-kernel boolean false" | debconf-set-selections
+    for phase in prerm postrm; do echo "$p $p/$phase/removing-running-kernel boolean false" | debconf-set-selections; done
 done
 apt-get purge -y 'linux-image-*-cloud-amd64' || true
-install -d -m 0755 /etc/apt/keyrings
-curl -fsSL https://0hex01.github.io/0hex01-apt-repo/0hex01.gpg \
-    -o /etc/apt/keyrings/0hex01.gpg && chmod 0644 /etc/apt/keyrings/0hex01.gpg
-printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/0hex01.gpg] https://0hex01.github.io/0hex01-apt-repo stable main\n' \
-    > /etc/apt/sources.list.d/0hex01.list
-apt-get update
-apt-get install -y terminal9 || true
+/usr/local/bin/terminal9-guest-install
 systemctl set-default graphical.target
 mkdir -p /etc/lightdm/lightdm.conf.d
 printf '[Seat:*]\nautologin-user=terminal9\nautologin-user-timeout=0\n' \
@@ -179,6 +217,23 @@ def vm_data_dir():
     os.makedirs(path, mode=0o700, exist_ok=True)
     os.chmod(path, 0o700)
     return path
+
+
+def guest_payload_path():
+    """Tarball of the installed Terminal9 payload, embedded into GUI guests
+    over fw_cfg so they ship with Terminal9 preinstalled (version-matched
+    to the host, no apt-repo round trip)."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for path in (
+        os.path.join(here, "..", "..", "share", "terminal9",
+                     "guest-payload.tar.gz"),                      # installed
+        os.path.join(here, "..", "pkg", "usr", "share",
+                     "terminal9", "guest-payload.tar.gz"),         # build tree
+    ):
+        path = os.path.realpath(path)
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 def fetch(url, destination):
@@ -238,6 +293,7 @@ def cloud_config(gui=False):
     help_text = textwrap.indent(GUEST_HELP.strip(), "      ")
     setup = textwrap.indent(GUEST_DESKTOP_SETUP.strip(), "      ")
     unit = textwrap.indent(GUEST_DESKTOP_UNIT.strip(), "      ")
+    t9install = textwrap.indent(GUEST_T9_INSTALL.strip(), "      ")
     packages = ("""packages:
   - curl
   - ca-certificates
@@ -245,6 +301,18 @@ def cloud_config(gui=False):
   - xserver-xorg-video-all
   - xserver-xorg-input-libinput
   - linux-image-amd64
+  - libvte-2.91-0
+  - libwebkit2gtk-4.1-0
+  - libgnutls30t64
+  - python3-gi
+  - gir1.2-gtk-3.0
+  - python3-cryptography
+  - python3-netfilterqueue
+  - nftables
+  - iproute2
+  - passt
+  - bubblewrap
+  - libcap2-bin
 """ if gui else "")
     lightdm = ("""  - path: /etc/lightdm/lightdm.conf.d/terminal9.conf
     permissions: '0644'
@@ -255,12 +323,8 @@ def cloud_config(gui=False):
 """ if gui else "")
     desktop_runcmd = ("""  - [systemctl, set-default, graphical.target]
   - [systemctl, enable, lightdm.service]
-  - [bash, -lc, "for p in $(dpkg-query -W 'linux-image-*-cloud-amd64' 2>/dev/null | cut -f1); do echo \\\"$p $p/postrm/removing-running-kernel boolean false\\\" | debconf-set-selections; done; DEBIAN_FRONTEND=noninteractive apt-get purge -y 'linux-image-*-cloud-amd64' || true"]
-  - [install, -d, -m, "0755", /etc/apt/keyrings]
-  - [bash, -lc, "curl -fsSL https://0hex01.github.io/0hex01-apt-repo/0hex01.gpg -o /etc/apt/keyrings/0hex01.gpg && chmod 0644 /etc/apt/keyrings/0hex01.gpg"]
-  - [bash, -lc, "printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/0hex01.gpg] https://0hex01.github.io/0hex01-apt-repo stable main\\n' > /etc/apt/sources.list.d/0hex01.list"]
-  - [apt-get, update]
-  - [apt-get, install, -y, terminal9]
+  - [bash, -lc, "for p in $(dpkg-query -W 'linux-image-*-cloud-amd64' 2>/dev/null | cut -f1); do echo \\\"$p $p/prerm/removing-running-kernel boolean false\\\" | debconf-set-selections; done; DEBIAN_FRONTEND=noninteractive apt-get purge -y 'linux-image-*-cloud-amd64' || true"]
+  - [bash, -lc, "/usr/local/bin/terminal9-guest-install || true"]
 """ if gui else "")
     return f"""#cloud-config
 disable_root: false
@@ -365,6 +429,10 @@ write_files:
     permissions: '0755'
     content: |
 {setup}
+  - path: /usr/local/bin/terminal9-guest-install
+    permissions: '0755'
+    content: |
+{t9install}
   - path: /etc/systemd/system/terminal9-desktop-setup.service
     permissions: '0644'
     content: |
@@ -374,7 +442,7 @@ runcmd:
   - [systemctl, enable, serial-getty@ttyS0.service]
   - [systemctl, enable, getty@tty1.service]
   - [systemctl, enable, terminal9-desktop-setup.service]
-  - [bash, -lc, "for c in 9clear 9save 9open 9delete 9vmopen 9vmdelete 9vmpause 9vm-gui 9private; do ln -sf /usr/local/bin/terminal9-vm-control /usr/local/bin/$c; done"]
+  - [bash, -lc, "for c in 9clear 9save 9open 9delete 9vmopen 9vmdelete 9vmpause 9vm 9vm-gui 9private; do ln -sf /usr/local/bin/terminal9-vm-control /usr/local/bin/$c; done"]
   - [bash, -lc, "udevadm control --reload-rules; udevadm trigger --subsystem-match=virtio-ports"]
   - [mkdir, -p, /home/terminal9/Documents, /home/terminal9/Downloads, /home/terminal9/Projects, /home/terminal9/Workspace]
   - [chown, -R, terminal9:terminal9, /home/terminal9]
@@ -404,7 +472,7 @@ def qemu_accel(mode=None):
 
 
 def qemu_base_args(name, disk, seed=None, accel_mode=None, key_file=None,
-                   incoming=None, gui=False):
+                   incoming=None, gui=False, payload=None):
     args = [
         require_tool("qemu-system-x86_64"), *qemu_accel(accel_mode),
         "-m", MEMORY_MB, "-smp", CPUS, "-name", name,
@@ -423,8 +491,10 @@ def qemu_base_args(name, disk, seed=None, accel_mode=None, key_file=None,
         # independent paths; the default PS/2 mouse is relative and barely
         # usable there. virtio-vga gives the desktop proper resolution
         # modes via the guest's modesetting driver.
-        *(["-vga", "virtio",
+        *(["-vga", "none", "-device", "virtio-vga,xres=1280,yres=800",
            "-fw_cfg", "name=opt/terminal9.gui,string=1",
+           *(["-fw_cfg", f"name=opt/terminal9.payload,file={payload}"]
+             if payload else []),
            "-device", "qemu-xhci", "-device", "usb-tablet",
            "-device", "virtio-tablet-pci",
            "-device", "virtio-keyboard-pci"] if gui else []),
@@ -470,7 +540,8 @@ def prepare_base(target_dir, gui=False):
             qemu_img, "create", "-f", "qcow2", "-F", "qcow2", "-b", base,
             overlay, DISK_SIZE,
         ], check=True, stdout=subprocess.DEVNULL)
-        command = qemu_base_args("terminal9-vm-provision", overlay, seed)
+        command = qemu_base_args("terminal9-vm-provision", overlay, seed,
+                                 payload=(guest_payload_path() if gui else None))
         process = subprocess.Popen(command, stdin=None, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, text=True, bufsize=1)
         ready = False
@@ -945,7 +1016,8 @@ def run_vm_with_key(key_file, gui=False):
     incoming = (state_crypto_uri("decrypt", workspace, key_file)
                 if suspended else None)
     command = qemu_base_args("terminal9-vm", disk, accel_mode=accel_mode,
-                             key_file=key_file, incoming=incoming, gui=gui)
+                             key_file=key_file, incoming=incoming, gui=gui,
+                             payload=(guest_payload_path() if gui else None))
     command.extend([
         "-qmp", f"unix:{qmp_socket},server=on,wait=off",
         "-device", "virtio-serial-pci",

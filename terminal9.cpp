@@ -2434,6 +2434,106 @@ static GPtrArray *saved_vm_list(GtkWidget *combo, GPtrArray *exclude)
     return paths;
 }
 
+static const char *save_workspace_named(GtkWidget *leaf)
+{
+    int mode = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(leaf), "pane-mode"));
+    bool vm = pane_is_vm(mode);
+    if (mode != PANE_SANDBOX && !vm)
+        return "Save this from a sandbox or VM pane";
+    const char *dir_key = vm ? "vm-dir" : "sandbox-dir";
+    const char *kept_key = vm ? "vm-kept" : "sandbox-kept";
+    const char *dir = static_cast<const char *>(
+        g_object_get_data(G_OBJECT(leaf), dir_key));
+    if (!dir)
+        return "This pane has no workspace to save";
+    GtkWidget *dlg = gtk_dialog_new_with_buttons(vm ? "Save VM disk" : "Save sandbox",
+        GTK_WINDOW(gtk_widget_get_toplevel(leaf)),
+        GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
+        "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_OK, nullptr);
+    gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_OK);
+    GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
+    gtk_container_set_border_width(GTK_CONTAINER(content), 12);
+    GtkWidget *lbl = gtk_label_new(vm ? "Save this VM disk as:" : "Save this sandbox as:");
+    gtk_widget_set_halign(lbl, GTK_ALIGN_START);
+    gtk_box_pack_start(GTK_BOX(content), lbl, FALSE, FALSE, 4);
+    GtkWidget *entry = gtk_entry_new();
+    gtk_entry_set_text(GTK_ENTRY(entry), g_path_get_basename(dir));
+    gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
+    gtk_box_pack_start(GTK_BOX(content), entry, FALSE, FALSE, 0);
+    gtk_widget_show_all(dlg);
+    gint res = gtk_dialog_run(GTK_DIALOG(dlg));
+    g_autofree gchar *raw = res == GTK_RESPONSE_OK
+        ? g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(entry)))) : nullptr;
+    gtk_widget_destroy(dlg);
+    auto valid = [](const gchar *s) {
+        if (!s || !*s || strlen(s) > 64 ||
+            g_strcmp0(s, ".") == 0 || g_strcmp0(s, "..") == 0)
+            return false;
+        for (const gchar *p = s; *p; ++p)
+            if (!g_ascii_isalnum(*p) && *p != '.' && *p != '_' && *p != '-')
+                return false;
+        return true;
+    };
+    if (!raw || !valid(raw))
+        return "Save canceled";
+    g_autofree gchar *root = vm ? vm_root() : sandbox_root();
+    g_autofree gchar *target = g_build_filename(root, raw, nullptr);
+    if (g_strcmp0(dir, target) == 0) {
+        // Saving under the workspace's existing name (the dialog default):
+        // there is nothing to move. rm -rf + mv here would delete the live
+        // bind-mounted workspace and then fail — mark it saved instead.
+        sandbox_conf_set(target, "name", raw);
+        sandbox_conf_set(target, "saved", "1");
+        g_object_set_data(G_OBJECT(leaf), kept_key, GINT_TO_POINTER(1));
+        static char same[512];
+        g_snprintf(same, sizeof same, "%s saved as '%s'", vm ? "VM" : "Sandbox", raw);
+        return same;
+    }
+    GPtrArray *live = vm ? live_vm_dirs() : live_sandbox_dirs();
+    bool target_in_use = false;
+    for (guint i = 0; i < live->len; ++i)
+        if (g_strcmp0(target, static_cast<const char *>(
+                g_ptr_array_index(live, i))) == 0) {
+            target_in_use = true;
+            break;
+        }
+    g_ptr_array_unref(live);
+    if (target_in_use)
+        return "Cannot replace a saved workspace that is open in another pane";
+    if (g_file_test(target, G_FILE_TEST_EXISTS) &&
+        !pane_confirm(leaf, vm ? "Replace saved VM?" : "Replace saved sandbox?",
+            vm ? "A saved VM disk with this name already exists; its workspace will be deleted."
+               : "A saved sandbox with this name already exists; its workspace will be deleted."))
+        return "Canceled";
+    if (g_file_test(target, G_FILE_TEST_EXISTS)) {
+        g_autofree gchar *rm = g_strdup_printf("/bin/rm -rf -- %s", g_shell_quote(target));
+        g_spawn_command_line_sync(rm, nullptr, nullptr, nullptr, nullptr);
+    }
+    g_autofree gchar *cmd = g_strdup_printf("/bin/mv -- %s %s",
+                                            g_shell_quote(dir), g_shell_quote(target));
+    gchar *out = nullptr, *err = nullptr;
+    gint st = 0;
+    if (!g_spawn_command_line_sync(cmd, &out, &err, &st, nullptr) ||
+        !g_spawn_check_wait_status(st, nullptr)) {
+        g_free(out); g_free(err);
+        gui_log("sandbox save mv failed: %s", err ? err : "spawn error");
+        return "Could not save sandbox";
+    }
+    g_free(out); g_free(err);
+    sandbox_conf_set(target, "name", raw);
+    sandbox_conf_set(target, "saved", "1");
+    gui_log("sandbox saved: %s -> %s", dir, target);
+    g_object_set_data_full(G_OBJECT(leaf), dir_key, g_strdup(target), g_free);
+    g_object_set_data(G_OBJECT(leaf), kept_key, GINT_TO_POINTER(1));
+    g_autofree gchar *base2 = g_strdup_printf("terminal9 · %s · %s",
+                                              vm ? "VM" : "sandbox", target);
+    g_object_set_data_full(G_OBJECT(leaf), "title-base", g_strdup(base2), g_free);
+    refresh_leaf_title(leaf);
+    static char msg[512];
+    g_snprintf(msg, sizeof msg, "%s saved as '%s'", vm ? "VM" : "Sandbox", raw);
+    return msg;
+}
+
 static const char *pane_action(GtkWidget *leaf, char op)
 {
     GtkWidget *term = leaf_term(leaf);
@@ -2498,6 +2598,14 @@ static const char *pane_action(GtkWidget *leaf, char op)
         return "Host network pane started";
     }
     if (op == 'S' && mode != PANE_SANDBOX) {
+        if (pane_is_vm(mode)) {
+            const char *vdir = static_cast<const char *>(
+                g_object_get_data(G_OBJECT(leaf), "vm-dir"));
+            if (vdir && !g_object_get_data(G_OBJECT(leaf), "vm-kept") &&
+                !pane_confirm(leaf, "Replace this unsaved VM?",
+                    "Its qcow2 disk will be deleted. Run 9save first to keep it."))
+                return "Canceled";
+        }
         if (!pane_confirm(leaf, "Replace this pane with a sandbox?",
             "This closes the current shell and discards its screen. Existing detached jobs are not moved. "
             "The sandbox starts offline with a workspace shown in the pane header; run 9save to keep it "
@@ -2560,12 +2668,15 @@ static const char *pane_action(GtkWidget *leaf, char op)
             return "This VM pane has no workspace";
         g_autofree gchar *saved = sandbox_conf_get(dir, "saved");
         if (g_strcmp0(saved, "1") != 0) {
-            // Pausing without a prior 9save keeps the workspace under its
-            // generated name — otherwise the paused disk would be discarded
-            // when the pane restores to a regular shell.
-            g_autofree gchar *base = g_path_get_basename(dir);
-            sandbox_conf_set(dir, "name", base);
-            sandbox_conf_set(dir, "saved", "1");
+            // Naming popup: a paused VM must be saved — otherwise its disk
+            // would be discarded when the pane restores to a regular shell.
+            const char *res = save_workspace_named(leaf);
+            if (!g_object_get_data(G_OBJECT(leaf), "vm-kept"))
+                return res;
+            dir = static_cast<const char *>(
+                g_object_get_data(G_OBJECT(leaf), "vm-dir"));
+            if (!dir)
+                return "This VM pane has no workspace";
         }
         g_autofree gchar *request = g_build_filename(
             dir, ".terminal9-vmpause-request", nullptr);
@@ -2578,103 +2689,8 @@ static const char *pane_action(GtkWidget *leaf, char op)
         gui_log("VM pause requested: %s", dir);
         return "Saving VM memory state; reopen it with 9vmopen";
     }
-    if (op == 'V') {
-        bool vm = pane_is_vm(mode);
-        if (mode != PANE_SANDBOX && !vm)
-            return "Save this from a sandbox or VM pane";
-        const char *dir_key = vm ? "vm-dir" : "sandbox-dir";
-        const char *kept_key = vm ? "vm-kept" : "sandbox-kept";
-        const char *dir = static_cast<const char *>(
-            g_object_get_data(G_OBJECT(leaf), dir_key));
-        if (!dir)
-            return "This pane has no workspace to save";
-        GtkWidget *dlg = gtk_dialog_new_with_buttons(vm ? "Save VM disk" : "Save sandbox",
-            GTK_WINDOW(gtk_widget_get_toplevel(leaf)),
-            GtkDialogFlags(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
-            "_Cancel", GTK_RESPONSE_CANCEL, "_Save", GTK_RESPONSE_OK, nullptr);
-        gtk_dialog_set_default_response(GTK_DIALOG(dlg), GTK_RESPONSE_OK);
-        GtkWidget *content = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
-        gtk_container_set_border_width(GTK_CONTAINER(content), 12);
-        GtkWidget *lbl = gtk_label_new(vm ? "Save this VM disk as:" : "Save this sandbox as:");
-        gtk_widget_set_halign(lbl, GTK_ALIGN_START);
-        gtk_box_pack_start(GTK_BOX(content), lbl, FALSE, FALSE, 4);
-        GtkWidget *entry = gtk_entry_new();
-        gtk_entry_set_text(GTK_ENTRY(entry), g_path_get_basename(dir));
-        gtk_entry_set_activates_default(GTK_ENTRY(entry), TRUE);
-        gtk_box_pack_start(GTK_BOX(content), entry, FALSE, FALSE, 0);
-        gtk_widget_show_all(dlg);
-        gint res = gtk_dialog_run(GTK_DIALOG(dlg));
-        g_autofree gchar *raw = res == GTK_RESPONSE_OK
-            ? g_strstrip(g_strdup(gtk_entry_get_text(GTK_ENTRY(entry)))) : nullptr;
-        gtk_widget_destroy(dlg);
-        auto valid = [](const gchar *s) {
-            if (!s || !*s || strlen(s) > 64 ||
-                g_strcmp0(s, ".") == 0 || g_strcmp0(s, "..") == 0)
-                return false;
-            for (const gchar *p = s; *p; ++p)
-                if (!g_ascii_isalnum(*p) && *p != '.' && *p != '_' && *p != '-')
-                    return false;
-            return true;
-        };
-        if (!raw || !valid(raw))
-            return "Save canceled";
-        g_autofree gchar *root = vm ? vm_root() : sandbox_root();
-        g_autofree gchar *target = g_build_filename(root, raw, nullptr);
-        if (g_strcmp0(dir, target) == 0) {
-            // Saving under the workspace's existing name (the dialog default):
-            // there is nothing to move. rm -rf + mv here would delete the live
-            // bind-mounted workspace and then fail — mark it saved instead.
-            sandbox_conf_set(target, "name", raw);
-            sandbox_conf_set(target, "saved", "1");
-            g_object_set_data(G_OBJECT(leaf), kept_key, GINT_TO_POINTER(1));
-            static char same[512];
-            g_snprintf(same, sizeof same, "%s saved as '%s'", vm ? "VM" : "Sandbox", raw);
-            return same;
-        }
-        GPtrArray *live = vm ? live_vm_dirs() : live_sandbox_dirs();
-        bool target_in_use = false;
-        for (guint i = 0; i < live->len; ++i)
-            if (g_strcmp0(target, static_cast<const char *>(
-                    g_ptr_array_index(live, i))) == 0) {
-                target_in_use = true;
-                break;
-            }
-        g_ptr_array_unref(live);
-        if (target_in_use)
-            return "Cannot replace a saved workspace that is open in another pane";
-        if (g_file_test(target, G_FILE_TEST_EXISTS) &&
-            !pane_confirm(leaf, vm ? "Replace saved VM?" : "Replace saved sandbox?",
-                vm ? "A saved VM disk with this name already exists; its workspace will be deleted."
-                   : "A saved sandbox with this name already exists; its workspace will be deleted."))
-            return "Canceled";
-        if (g_file_test(target, G_FILE_TEST_EXISTS)) {
-            g_autofree gchar *rm = g_strdup_printf("/bin/rm -rf -- %s", g_shell_quote(target));
-            g_spawn_command_line_sync(rm, nullptr, nullptr, nullptr, nullptr);
-        }
-        g_autofree gchar *cmd = g_strdup_printf("/bin/mv -- %s %s",
-                                                g_shell_quote(dir), g_shell_quote(target));
-        gchar *out = nullptr, *err = nullptr;
-        gint st = 0;
-        if (!g_spawn_command_line_sync(cmd, &out, &err, &st, nullptr) ||
-            !g_spawn_check_wait_status(st, nullptr)) {
-            g_free(out); g_free(err);
-            gui_log("sandbox save mv failed: %s", err ? err : "spawn error");
-            return "Could not save sandbox";
-        }
-        g_free(out); g_free(err);
-        sandbox_conf_set(target, "name", raw);
-        sandbox_conf_set(target, "saved", "1");
-        gui_log("sandbox saved: %s -> %s", dir, target);
-        g_object_set_data_full(G_OBJECT(leaf), dir_key, g_strdup(target), g_free);
-        g_object_set_data(G_OBJECT(leaf), kept_key, GINT_TO_POINTER(1));
-        g_autofree gchar *base2 = g_strdup_printf("terminal9 · %s · %s",
-                                                  vm ? "VM" : "sandbox", target);
-        g_object_set_data_full(G_OBJECT(leaf), "title-base", g_strdup(base2), g_free);
-        refresh_leaf_title(leaf);
-        static char msg[512];
-        g_snprintf(msg, sizeof msg, "%s saved as '%s'", vm ? "VM" : "Sandbox", raw);
-        return msg;
-    }
+    if (op == 'V')
+        return save_workspace_named(leaf);
     if (op == 'O' || op == 'Q') {
         bool vm = op == 'Q' || pane_is_vm(mode);
         if (mode == PANE_SANDBOX) {
@@ -3248,7 +3264,7 @@ static void about_dialog()
 {
     gtk_show_about_dialog(GTK_WINDOW(app.window),
                           "program-name", "terminal9",
-                          "version", "2.8.19",
+                          "version", "2.8.20",
                           "comments", "A VTE-based terminal emulator",
                           nullptr);
 }

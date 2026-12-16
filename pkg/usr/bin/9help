@@ -55,8 +55,9 @@ Commands
   9delete            Delete saved sandbox state, or a VM disk in a VM pane
   9vmopen            Open a saved VM disk from any pane (password required)
   9vmdelete          Permanently delete a saved VM disk
-  9vmpause           Save encrypted state for a saved VM and return to a
-                     regular pane; run 9save first, reopen with 9vmopen
+  9vmpause           Name the VM if unsaved, snapshot RAM/device state,
+                     and return to a regular pane; reopen with 9vmopen —
+                     paused VMs show (paused) in the open lists
   9apt pkg [pkg...]  Download .debs and dependencies into /work/share/apt
                      (sandbox only; needs network — run 9sandbox-net on first)
   9install file.deb  Extract a .deb into /work without root (sandbox only)

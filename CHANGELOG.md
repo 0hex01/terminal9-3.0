@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.8.20
+
+- `9vmpause` prompts to name the workspace, saves it, then snapshots
+  the live VM; paused VMs show `(paused)` in the `9open`/`9vmopen` lists
+- Guests get the full `9help` command set; `9vm-gui` guests ship with
+  Terminal9 installed from the bundled deb (no apt-repo dependency)
+
 ## 2.8.19
 
 - `9vm-gui` starts the Debian VM with a graphical QEMU display window
