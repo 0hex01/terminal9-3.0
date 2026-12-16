@@ -34,7 +34,7 @@ assert "terminal9_vm_ready" in config
 assert "package_update: true" in config
 assert "9vmpause" in config
 assert "9vm-gui" in config
-assert "9vmpause 9vm 9vm-gui" in config
+assert "9vmpause 9pause 9vm 9vm-gui" in config
 assert "preserve_sources_list: true" in config
 assert "http://deb.debian.org/debian" in config
 assert "http://security.debian.org/debian-security" in config
@@ -208,6 +208,27 @@ with tempfile.TemporaryDirectory() as directory:
         "version": 2, "tag": vm.PAUSE_TAG, "accel": "tcg"
     }
 print("PASS: pause migrates full VM state and exits QEMU")
+
+with tempfile.TemporaryDirectory() as root:
+    original = os.path.join(root, "terminal9-vm-AAAA11")
+    os.makedirs(original)
+    disk = Path(original) / vm.DISK_NAME
+    disk.write_bytes(b"disk")
+    key = vm._disk_key(original)
+    renamed = os.path.join(root, "my-vm")
+    os.rename(original, renamed)
+    Path(renamed, vm.PAUSE_REQUEST).write_text("pause\n")
+    found = vm.find_pause_request(original, key)
+    assert found == os.path.join(renamed, vm.PAUSE_REQUEST)
+    other = os.path.join(root, "terminal9-vm-BBBB22")
+    os.makedirs(other)
+    Path(other, vm.DISK_NAME).write_bytes(b"other")
+    Path(other, vm.PAUSE_REQUEST).write_text("pause\n")
+    assert vm.find_pause_request(original, key) == os.path.join(
+        renamed, vm.PAUSE_REQUEST)
+    os.unlink(os.path.join(renamed, vm.PAUSE_REQUEST))
+    assert vm.find_pause_request(original, key) is None
+print("PASS: pause request resolves through a renamed workspace")
 
 qemu = shutil.which("qemu-system-x86_64")
 qemu_img = shutil.which("qemu-img")

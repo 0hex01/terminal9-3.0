@@ -747,6 +747,38 @@ def write_state_marker(workspace, name, content):
         raise
 
 
+def _disk_key(workspace):
+    for name in (DISK_NAME, LEGACY_DISK_NAME):
+        try:
+            st = os.stat(os.path.join(workspace, name))
+            return (st.st_dev, st.st_ino)
+        except OSError:
+            continue
+    return None
+
+
+def find_pause_request(workspace, disk_key):
+    """The pane writes the pause-request file inside the VM workspace, and a
+    9save (or 9vmpause's own name dialog) may have renamed that directory
+    while the VM is running. Match the workspace by its disk's inode so a
+    rename cannot hide the request."""
+    direct = os.path.join(workspace, PAUSE_REQUEST)
+    if os.path.isfile(direct):
+        return direct
+    if disk_key is None:
+        return None
+    root = os.path.dirname(workspace)
+    try:
+        names = os.listdir(root)
+    except OSError:
+        return None
+    for name in names:
+        request = os.path.join(root, name, PAUSE_REQUEST)
+        if os.path.isfile(request) and _disk_key(os.path.join(root, name)) == disk_key:
+            return request
+    return None
+
+
 def read_suspended_state(workspace):
     marker = os.path.join(workspace, SUSPENDED_MARKER)
     if not os.path.isfile(marker):
@@ -996,13 +1028,14 @@ def run_vm_with_key(key_file, gui=False):
     if os.path.commonpath((workspace, vm_root)) != vm_root:
         raise RuntimeError("refusing a VM workspace outside Terminal9's VM data directory")
     disk = create_overlay(prepared, workspace, key_file)
-    pause_request = os.path.join(workspace, PAUSE_REQUEST)
+    disk_key = _disk_key(workspace)
     suspended_state = read_suspended_state(workspace)
     suspended = suspended_state is not None
     accel_mode = (suspended_state["accel"] if suspended else
                   ("kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"))
-    if os.path.exists(pause_request):
-        os.unlink(pause_request)
+    stale = find_pause_request(workspace, disk_key)
+    if stale:
+        os.unlink(stale)
     runtime = os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()
     bridge_dir = tempfile.mkdtemp(prefix="t9vm-", dir=runtime)
     os.chmod(bridge_dir, 0o700)
@@ -1048,11 +1081,13 @@ def run_vm_with_key(key_file, gui=False):
         while process.poll() is None:
             if shutdown_requested.wait(0.25) or not os.path.exists(pane_socket):
                 return stop_qemu_cleanly(process, qmp_socket)
-            if os.path.isfile(pause_request):
+            request = find_pause_request(workspace, disk_key)
+            if request:
                 if pause_pending_since is None:
                     pause_pending_since = time.monotonic()
                 elif time.monotonic() - pause_pending_since >= 0.5:
-                    if pause_vm(process, qmp_socket, workspace, accel_mode, key_file):
+                    if pause_vm(process, qmp_socket, os.path.dirname(request),
+                                accel_mode, key_file):
                         return process.returncode
                     pause_pending_since = None
             else:
