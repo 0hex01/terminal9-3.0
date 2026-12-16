@@ -339,6 +339,17 @@ plugin window's control point:
   what pops the GTK approve dialog + sudo prompt for queued connections.
   A gated plugin window without a terminal section can never approve — its
   connections stall forever.
+- **Embedded shells get vault semantics.** If the plugin runs its own
+  interactive Bash shell (a `VteTerminal` with a custom rcfile, not the
+  host's pane rc), source
+  `${TERMINAL9_RESOURCE_ROOT:-/usr/share/terminal9}/terminal9-plugin-shell.bash`
+  from that rcfile so it behaves like a Terminal9 pane: the history vault
+  prompt appears at shell start, authenticating unlocks encrypted recall
+  and saving, and **Esc** gives a memory-only session. `HISTFILE` is
+  pinned to `/dev/null` either way — nothing reaches plaintext history —
+  and `TERMINAL9_PLUGIN_VAULT=1` marks the pinning for later rc logic.
+  The fragment is a no-op outside Terminal9, so a plugin shell launched
+  standalone keeps normal history behavior.
 - **The window is self-owned.** Launch it with `TERM9_OWNER` removed from
   the environment (`env -u TERM9_OWNER`) — `/proc/pid/environ` is exec-time,
   so no in-process `setenv` can un-stamp it — and stamp

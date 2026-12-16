@@ -82,9 +82,36 @@ def monitor(sock, pane):
         finally:
             sock.setblocking(False)
 
+    def auth_pending():
+        # The history vault pins a flag file per prompting shell (see
+        # shell/history.bash) so host approval popups can wait until the
+        # password is entered or Esc cancels instead of covering the
+        # prompt. Stale flags are dropped once their pid is gone.
+        flagdir = os.path.join(
+            os.environ.get("XDG_RUNTIME_DIR") or os.environ.get("XDG_STATE_HOME")
+                or os.path.join(os.path.expanduser("~"), ".local", "state"),
+            "terminal9-authwait")
+        try:
+            flags = [e.name for e in os.scandir(flagdir) if e.name.isdigit()]
+        except OSError:
+            return False
+        for name in flags:
+            pid = int(name)
+            try:
+                os.kill(pid, 0)
+                return True
+            except ProcessLookupError:
+                try:
+                    os.unlink(os.path.join(flagdir, name))
+                except OSError:
+                    pass
+            except PermissionError:
+                return True
+        return False
+
     def show():
         nonlocal active
-        if active or auth or not pending:
+        if active or auth or not pending or auth_pending():
             return
         token, proto, host, port = pending.pop(0)
         active = Gtk.MessageDialog(message_type=Gtk.MessageType.QUESTION,
@@ -176,6 +203,8 @@ def monitor(sock, pane):
         return False
     GLib.io_add_watch(3, GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, pane_closed)
     GLib.io_add_watch(sock.fileno(), GLib.IO_IN | GLib.IO_HUP | GLib.IO_ERR, receive)
+    # Requests queued behind a pane auth prompt surface on the next tick.
+    GLib.timeout_add(400, lambda *_: (show() or True))
     try:
         Gtk.main()
     finally:

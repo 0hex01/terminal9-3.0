@@ -10,9 +10,15 @@ _terminal9_history_key() {
     fi
     (
         # Let the tty interrupt sudo on Esc, without reading the password ourselves.
-        local tty_mode
+        local tty_mode flagdir
         tty_mode=$(/usr/bin/stty -g </dev/tty) || exit 1
-        trap '/usr/bin/stty "$tty_mode" </dev/tty' EXIT
+        # Flag an in-flight auth prompt so host approval popups stay queued
+        # until the password is entered or Esc cancels. The file is keyed by
+        # the shell's pid; the monitor ignores flags whose pid is gone.
+        flagdir=${XDG_RUNTIME_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}}/terminal9-authwait
+        /usr/bin/mkdir -m 700 -p -- "$flagdir" 2>/dev/null &&
+            : > "$flagdir/$$" 2>/dev/null || flagdir=
+        trap 'rm -f -- "${flagdir:-/nonexistent}/$$" 2>/dev/null; /usr/bin/stty "$tty_mode" </dev/tty' EXIT
         trap 'exit 1' INT TERM HUP
         /usr/bin/stty isig intr '^[' </dev/tty || exit 1
         printf '%s\n' "$token" | /usr/bin/sudo -k -p 'Unlock Terminal9 history (press Esc to cancel; sudo password for %p): ' -- "$helper"
