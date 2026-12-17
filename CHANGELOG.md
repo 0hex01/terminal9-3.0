@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0
+
+- Network approval popups defer while a pane's history-unlock password
+  prompt is pending, surfacing after the password or Esc resolves it
+- New `terminal9-plugin-shell.bash` gives plugin-embedded shells the
+  pane history contract: vault prompt at start, Esc for a memory-only
+  session, `HISTFILE` pinned to `/dev/null`
+- Carries the 2.8.20 feature set: `9vm-gui` desktop guests with Terminal9
+  preinstalled, `9vmpause`/`9pause` name-then-snapshot flow, `(paused)`
+  labels, and full `9*` command parity inside guest shells
+
 ## 2.8.20
 
 - `9vmpause` prompts to name the workspace, saves it, then snapshots
