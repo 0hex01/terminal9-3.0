@@ -32,7 +32,7 @@ integration, and the privileged network broker, and declares its own
 dependencies:
 
 ```sh
-sudo apt install ./terminal9_2.8.20_amd64.deb
+sudo apt install ./terminal9_3.0_amd64.deb
 ```
 
 That single command installs everything and activates the network broker
@@ -99,6 +99,11 @@ isolation. Do not use plugins from sources you do not trust. The separate
 | Roll up to title bar | F12 |
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
 | Select text | Shift+Arrow |
+
+Every binding above can be redefined in **Help → Keyboard Shortcuts**: click
+a shortcut, press the new key combo, and Save. Overrides are stored in
+`~/.config/terminal9/shortcuts.conf` and take effect immediately; Delete
+removes them and restores the defaults. `9help` reflects your own keys.
 
 Run `9help` in any pane for the full in-app reference.
 
@@ -259,7 +264,7 @@ sudo apt install build-essential pkg-config libgtk-3-dev libvte-2.91-dev \
   qemu-system-x86 qemu-utils genisoimage ca-certificates
 make
 ./terminal9
-make package   # builds terminal9_2.8.20_amd64.deb
+make package   # builds terminal9_3.0_amd64.deb
 ```
 
 For source installs that need the network broker without the deb, run
