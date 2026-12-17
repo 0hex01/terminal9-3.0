@@ -2,6 +2,10 @@
 
 ## 3.0
 
+- User-definable keyboard shortcuts: Help → Keyboard Shortcuts lists the
+  effective bindings; clicking one captures a new combo that overrides the
+  default, Save persists to `~/.config/terminal9/shortcuts.conf`, and
+  Delete restores the defaults. `9help` shows the user's own keys
 - Network approval popups defer while a pane's history-unlock password
   prompt is pending, surfacing after the password or Esc resolves it
 - New `terminal9-plugin-shell.bash` gives plugin-embedded shells the

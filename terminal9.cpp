@@ -983,6 +983,150 @@ static void close_other_windows();
 static void close_child_windows();
 static void new_window();
 
+// ------------------------------------------------------ user shortcuts
+// Every rebindable key binding lives in g_sc. Both key handlers dispatch
+// through shortcut_for_event(), so a user override applies everywhere the
+// binding is checked. Bindings persist in ~/.config/terminal9/shortcuts.conf.
+
+enum ShortcutIdx {
+    SC_NEW_TAB, SC_NEW_WINDOW, SC_CLOSE_PANE, SC_QUIT_WINDOW,
+    SC_SPLIT_H, SC_SPLIT_V, SC_FOCUS_PANES,
+    SC_COPY, SC_PASTE, SC_CLOSE_CHILD, SC_CLOSE_OTHER,
+    SC_SELECT_TEXT,
+    SC_ZOOM_IN, SC_ZOOM_OUT, SC_ZOOM_RESET,
+    SC_PREFS, SC_FULLSCREEN, SC_ROLLUP,
+    SC_COUNT
+};
+
+struct ShortcutAction {
+    const char *id;          // key used in shortcuts.conf
+    const char *label;       // description shown in the dialog / 9help
+    const char *def;         // default binding, gtk accelerator format
+    bool arrow_group;        // bound mods apply to all four arrow keys
+    bool def_any_mods;       // default fires regardless of modifiers (F11)
+    guint key = 0, key2 = 0; // key2: second accepted keyval (zoom '=' / '+')
+    GdkModifierType mods = (GdkModifierType)0;
+    bool any_mods = false;
+};
+
+// order must match the ShortcutIdx enum
+static ShortcutAction g_sc[SC_COUNT] = {
+    {"new-tab",     "New tab",                                "<Control><Shift>t"},
+    {"new-window",  "New window",                             "<Control><Alt>n"},
+    {"close-pane",  "Close pane / tab",                       "<Control><Shift>w"},
+    {"quit-window", "Quit window",                            "<Control><Shift>q"},
+    {"split-h",     "Split horizontally (side by side)",      "<Control><Shift>o"},
+    {"split-v",     "Split vertically (top / bottom)",        "<Control><Shift>e"},
+    {"focus-panes", "Move focus between panes",               "<Alt>Right", true},
+    {"copy",        "Copy selection",                         "<Control><Shift>c"},
+    {"paste",       "Paste",                                  "<Control><Shift>v"},
+    {"close-child", "Close windows spawned from this window", "<Control><Shift>b"},
+    {"close-other", "Close all other windows",                "<Control><Shift>n"},
+    {"select-text", "Select text (arrows wrap across lines)", "<Shift>Right", true},
+    {"zoom-in",     "Zoom in",                                "<Control>equal"},
+    {"zoom-out",    "Zoom out",                               "<Control>minus"},
+    {"zoom-reset",  "Reset zoom",                             "<Control>0"},
+    {"prefs",       "Preferences",                            "<Control><Shift>p"},
+    {"fullscreen",  "Fullscreen",                             "F11", false, true},
+    {"rollup",      "Roll up to titlebar / restore",          "F12"},
+};
+
+static const GdkModifierType SC_MOD_MASK = static_cast<GdkModifierType>(
+    GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK);
+
+static void shortcuts_reset()
+{
+    for (int i = 0; i < SC_COUNT; i++) {
+        ShortcutAction &a = g_sc[i];
+        guint k = 0;
+        GdkModifierType m = (GdkModifierType)0;
+        gtk_accelerator_parse(a.def, &k, &m);
+        a.key = k;
+        a.key2 = i == SC_ZOOM_IN ? GDK_KEY_plus : 0;
+        a.mods = m;
+        a.any_mods = a.def_any_mods;
+    }
+}
+
+static gchar *shortcuts_path()
+{
+    return g_build_filename(g_get_user_config_dir(), "terminal9",
+                            "shortcuts.conf", nullptr);
+}
+
+static void load_shortcuts()
+{
+    shortcuts_reset();
+    g_autofree gchar *path = shortcuts_path();
+    g_autofree gchar *text = nullptr;
+    if (!g_file_get_contents(path, &text, nullptr, nullptr))
+        return;
+    g_auto(GStrv) lines = g_strsplit(text, "\n", -1);
+    for (gchar **lp = lines; *lp; lp++) {
+        gchar *eq = strchr(*lp, '=');
+        if (!eq) continue;
+        *eq = '\0';
+        const gchar *id = g_strstrip(*lp), *accel = g_strstrip(eq + 1);
+        for (int i = 0; i < SC_COUNT; i++) {
+            ShortcutAction &a = g_sc[i];
+            if (strcmp(a.id, id)) continue;
+            guint k = 0;
+            GdkModifierType m = (GdkModifierType)0;
+            gtk_accelerator_parse(accel, &k, &m);
+            if (!k) break;
+            a.key = k;
+            a.key2 = 0;
+            a.mods = m;
+            a.any_mods = a.def_any_mods && !strcmp(accel, a.def);
+            break;
+        }
+    }
+}
+
+static void save_shortcuts()
+{
+    GString *out = g_string_new(nullptr);
+    for (int i = 0; i < SC_COUNT; i++) {
+        const ShortcutAction &a = g_sc[i];
+        g_autofree gchar *name = gtk_accelerator_name(a.key, a.mods);
+        g_string_append_printf(out, "%s=%s\n", a.id, name);
+    }
+    g_autofree gchar *path = shortcuts_path();
+    g_autofree gchar *dir = g_path_get_dirname(path);
+    g_mkdir_with_parents(dir, 0700);
+    g_file_set_contents(path, out->str, out->len, nullptr);
+    g_string_free(out, TRUE);
+}
+
+// Returns the action index bound to this key event, or -1.
+static int shortcut_for_event(GdkEventKey *ev)
+{
+    GdkModifierType mask = static_cast<GdkModifierType>(ev->state & SC_MOD_MASK);
+    for (int i = 0; i < SC_COUNT; i++) {
+        const ShortcutAction &a = g_sc[i];
+        if (a.arrow_group) {
+            if (mask != a.mods) continue;
+            switch (ev->keyval) {
+            case GDK_KEY_Left: case GDK_KEY_Right:
+            case GDK_KEY_Up:   case GDK_KEY_Down:
+                return i;
+            }
+            continue;
+        }
+        if (!a.any_mods && mask != a.mods) continue;
+        guint k = gdk_keyval_to_upper(ev->keyval);
+        if (k == gdk_keyval_to_upper(a.key) ||
+            (a.key2 && k == gdk_keyval_to_upper(a.key2)))
+            return i;
+    }
+    return -1;
+}
+
+static bool sc_is(GdkEventKey *ev, int i)
+{
+    return shortcut_for_event(ev) == i;
+}
+
 // Shift+Arrow keyboard selection, handled on the VTE widget itself.
 // (connected before VTE's default handler - otherwise VTE encodes the
 //  arrows to the pty and our window-level handler never sees them)
@@ -997,43 +1141,34 @@ static gboolean on_term_key_press(GtkWidget *term, GdkEventKey *ev, gpointer lea
     GdkModifierType mods = static_cast<GdkModifierType>(
         ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK));
 
-    if ((mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) &&
-         gdk_keyval_to_upper(ev->keyval) == GDK_KEY_V) ||
+    if (sc_is(ev, SC_PASTE) ||
         (mods == GDK_SHIFT_MASK && (ev->keyval == GDK_KEY_Insert || ev->keyval == GDK_KEY_KP_Insert))) {
         request_paste(term, GDK_SELECTION_CLIPBOARD);
         return TRUE;
     }
-    // Ctrl+Shift+B closes this window's descendant terminal9 windows
-    if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && ev->keyval == GDK_KEY_B) {
+    if (sc_is(ev, SC_CLOSE_CHILD)) {
         close_child_windows();
         return TRUE;
     }
-    // Ctrl+Shift+N closes every other terminal9 window
-    if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) && ev->keyval == GDK_KEY_N) {
+    if (sc_is(ev, SC_CLOSE_OTHER)) {
         close_other_windows();
         return TRUE;
     }
-    // Ctrl+Alt+N opens a new terminal9 window
-    if (mods == (GDK_CONTROL_MASK | GDK_MOD1_MASK) && ev->keyval == GDK_KEY_N) {
+    if (sc_is(ev, SC_NEW_WINDOW)) {
         new_window();
         return TRUE;
     }
 
-    if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK) &&
-        gdk_keyval_to_upper(ev->keyval) == GDK_KEY_C) {
+    if (sc_is(ev, SC_COPY)) {
         if (!copy_sel_to(term, s, GDK_SELECTION_CLIPBOARD))
             vte_terminal_copy_clipboard_format(vte, VTE_FORMAT_TEXT);
         return TRUE;
     }
 
-    if (mods == GDK_SHIFT_MASK) {
-        switch (ev->keyval) {
-        case GDK_KEY_Left: case GDK_KEY_Right:
-        case GDK_KEY_Up:   case GDK_KEY_Down:
-            if (!select_in_editor(vte, s, ev->keyval))
-                extend_keyboard_selection(term, s, ev->keyval);
-            return TRUE;
-        }
+    if (sc_is(ev, SC_SELECT_TEXT)) {
+        if (!select_in_editor(vte, s, ev->keyval))
+            extend_keyboard_selection(term, s, ev->keyval);
+        return TRUE;
     }
 
     bool dismiss = ev->keyval == GDK_KEY_Escape && s->has_range();
@@ -3269,59 +3404,155 @@ static void about_dialog()
                           nullptr);
 }
 
-// Help -> Shortcuts: window listing every key binding
+// Help -> Shortcuts: list the effective bindings; click a binding to rebind
+// it. Save writes ~/.config/terminal9/shortcuts.conf; Delete removes the file
+// and restores the defaults. 9help reads the same file.
+static GtkWidget *g_sc_buttons[SC_COUNT];
+static int g_sc_capturing = -1;
+
+// "Ctrl+Shift+T" style text for the current binding; arrow groups end in "Arrow"
+static gchar *sc_display_label(const ShortcutAction &a)
+{
+    g_autofree gchar *l = gtk_accelerator_get_label(a.key, a.mods);
+    if (!a.arrow_group) return g_steal_pointer(&l);
+    gchar *p = strrchr(l, '+');
+    if (p) return g_strdup_printf("%.*s+Arrow", (int)(p - l), l);
+    return g_strdup("Arrow"); // bare arrow key, no modifiers
+}
+
+static void sc_row_refresh(int i)
+{
+    if (!g_sc_buttons[i]) return;
+    g_autofree gchar *l = sc_display_label(g_sc[i]);
+    gtk_button_set_label(GTK_BUTTON(g_sc_buttons[i]), l);
+}
+
+static gboolean sc_capture_key(GtkWidget *btn, GdkEventKey *ev, gpointer idx_p)
+{
+    int i = GPOINTER_TO_INT(idx_p);
+    if (g_sc_capturing != i) return FALSE;
+    if (ev->keyval == GDK_KEY_Escape) {              // cancel the capture
+        g_sc_capturing = -1;
+        sc_row_refresh(i);
+        return TRUE;
+    }
+    if (is_modifier_key(ev->keyval)) return TRUE;    // keep waiting
+    if (g_sc[i].arrow_group &&
+        ev->keyval != GDK_KEY_Left && ev->keyval != GDK_KEY_Right &&
+        ev->keyval != GDK_KEY_Up   && ev->keyval != GDK_KEY_Down) {
+        gtk_button_set_label(GTK_BUTTON(btn), "Press an arrow key combo");
+        return TRUE;
+    }
+    g_sc[i].mods = static_cast<GdkModifierType>(ev->state & SC_MOD_MASK);
+    if (!g_sc[i].arrow_group) {
+        g_sc[i].key = ev->keyval;
+        g_sc[i].key2 = 0;
+    }
+    g_sc[i].any_mods = false;
+    g_sc_capturing = -1;
+    sc_row_refresh(i);
+    return TRUE;
+}
+
+static void sc_capture_start(GtkWidget *btn, gpointer idx_p)
+{
+    int i = GPOINTER_TO_INT(idx_p);
+    if (g_sc_capturing >= 0 && g_sc_capturing != i)
+        sc_row_refresh(g_sc_capturing);              // abandon the previous row
+    g_sc_capturing = i;
+    gtk_button_set_label(GTK_BUTTON(btn), "Press keys… (Esc cancels)");
+    gtk_widget_grab_focus(btn);
+}
+
+static void sc_dialog_response(GtkWidget *dlg, gint rid, gpointer)
+{
+    if (rid == GTK_RESPONSE_ACCEPT) {                // Save
+        save_shortcuts();
+        return;
+    }
+    if (rid == GTK_RESPONSE_REJECT) {                // Delete: drop all overrides
+        g_sc_capturing = -1;
+        g_autofree gchar *path = shortcuts_path();
+        g_unlink(path);
+        shortcuts_reset();
+        for (int i = 0; i < SC_COUNT; i++) sc_row_refresh(i);
+        return;
+    }
+    memset(g_sc_buttons, 0, sizeof g_sc_buttons);
+    gtk_widget_destroy(dlg);
+}
+
 static void shortcuts_dialog()
 {
+    memset(g_sc_buttons, 0, sizeof g_sc_buttons);
+    g_sc_capturing = -1;
     GtkWidget *dlg = gtk_dialog_new_with_buttons(
         "Keyboard Shortcuts", GTK_WINDOW(app.window),
         static_cast<GtkDialogFlags>(GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT),
-        "_Close", GTK_RESPONSE_CLOSE, nullptr);
+        "_Save",    GTK_RESPONSE_ACCEPT,
+        "_Delete",  GTK_RESPONSE_REJECT,
+        "_Close",   GTK_RESPONSE_CLOSE, nullptr);
 
-    static const char *rows[][2] = {
-        {"Ctrl+Shift+T",     "New tab"},
-        {"Ctrl+Alt+N",       "New window"},
-        {"Ctrl+Shift+W",     "Close pane / tab"},
-        {"Ctrl+Shift+Q",     "Quit window"},
-        {"Ctrl+Shift+O",     "Split horizontally (side by side)"},
-        {"Ctrl+Shift+E",     "Split vertically (top / bottom)"},
-        {"Alt+Arrow",        "Move focus between panes"},
-        {"Ctrl+Shift+C",     "Copy selection"},
-        {"Ctrl+Shift+V",     "Paste"},
-        {"Ctrl+Shift+B",     "Close windows spawned from this window"},
-        {"Ctrl+Shift+N",     "Close all other windows"},
-        {"Shift+Arrow",      "Select text (arrows wrap across lines)"},
-        {"Right Arrow",     "Accept one suggested history character in Bash"},
-        {"Ctrl+plus",        "Zoom in"},
-        {"Ctrl+minus",       "Zoom out"},
-        {"Ctrl+0",           "Reset zoom"},
-        {"Ctrl+Shift+P",     "Preferences"},
-        {"F11",              "Fullscreen"},
-        {"F12",              "Roll up to titlebar / restore"},
-        {"exit",             "Close pane / tab / window"},
+    static const char *fixed[][2] = {
+        {"Esc",          "Clear selection or cancel a Terminal9 password prompt"},
+        {"Middle-click", "Paste the primary selection"},
+        {"Shift+Insert", "Paste the clipboard"},
+        {"Up / Down Arrow", "Browse command history"},
+        {"Right Arrow",  "Accept one suggested history character in Bash"},
+        {"exit",         "Close pane / tab / window"},
     };
 
     GtkWidget *grid = gtk_grid_new();
     gtk_grid_set_row_spacing(GTK_GRID(grid), 6);
     gtk_grid_set_column_spacing(GTK_GRID(grid), 24);
     gtk_container_set_border_width(GTK_CONTAINER(grid), 16);
-    for (int i = 0; i < (int)G_N_ELEMENTS(rows); i++) {
+    int row = 0;
+    for (int i = 0; i < SC_COUNT; i++, row++) {
+        GtkWidget *b = gtk_button_new();
+        gtk_widget_set_halign(b, GTK_ALIGN_START);
+        gtk_widget_set_can_focus(b, TRUE);
+        g_sc_buttons[i] = b;
+        sc_row_refresh(i);
+        g_signal_connect(b, "clicked", G_CALLBACK(sc_capture_start),
+                         GINT_TO_POINTER(i));
+        g_signal_connect(b, "key-press-event", G_CALLBACK(sc_capture_key),
+                         GINT_TO_POINTER(i));
+        gtk_grid_attach(GTK_GRID(grid), b, 0, row, 1, 1);
+
+        GtkWidget *d = gtk_label_new(g_sc[i].label);
+        gtk_widget_set_halign(d, GTK_ALIGN_START);
+        gtk_grid_attach(GTK_GRID(grid), d, 1, row, 1, 1);
+    }
+    for (int i = 0; i < (int)G_N_ELEMENTS(fixed); i++, row++) {
         GtkWidget *k = gtk_label_new(nullptr);
-        gtk_label_set_markup(GTK_LABEL(k), nullptr);
-        gchar *mk = g_markup_printf_escaped("<b><tt>%s</tt></b>", rows[i][0]);
+        gchar *mk = g_markup_printf_escaped("<b><tt>%s</tt></b>", fixed[i][0]);
         gtk_label_set_markup(GTK_LABEL(k), mk);
         g_free(mk);
         gtk_widget_set_halign(k, GTK_ALIGN_START);
-        gtk_grid_attach(GTK_GRID(grid), k, 0, i, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), k, 0, row, 1, 1);
 
-        GtkWidget *d = gtk_label_new(rows[i][1]);
+        GtkWidget *d = gtk_label_new(fixed[i][1]);
         gtk_widget_set_halign(d, GTK_ALIGN_START);
-        gtk_grid_attach(GTK_GRID(grid), d, 1, i, 1, 1);
+        gtk_grid_attach(GTK_GRID(grid), d, 1, row, 1, 1);
     }
+
+    g_autofree gchar *conf = shortcuts_path();
+    g_autofree gchar *hint = g_markup_printf_escaped(
+        "<small>Click a shortcut to rebind it. Save stores your keys in\n"
+        "<tt>%s</tt>; Delete removes them and restores the defaults.</small>",
+        conf);
+    GtkWidget *hl = gtk_label_new(nullptr);
+    gtk_label_set_markup(GTK_LABEL(hl), hint);
+    gtk_label_set_xalign(GTK_LABEL(hl), 0);
+    gtk_widget_set_margin_start(hl, 16);
+    gtk_widget_set_margin_end(hl, 16);
+    gtk_widget_set_margin_bottom(hl, 8);
 
     GtkWidget *area = gtk_dialog_get_content_area(GTK_DIALOG(dlg));
     gtk_box_pack_start(GTK_BOX(area), grid, TRUE, TRUE, 0);
+    gtk_box_pack_start(GTK_BOX(area), hl, FALSE, FALSE, 0);
     gtk_widget_show_all(dlg);
-    g_signal_connect(dlg, "response", G_CALLBACK(gtk_widget_destroy), nullptr);
+    g_signal_connect(dlg, "response", G_CALLBACK(sc_dialog_response), nullptr);
 }
 
 // ---------------------------------------------------------------- menus
@@ -3500,52 +3731,29 @@ static gboolean on_key_press(GtkWidget * /*w*/, GdkEventKey *ev, gpointer /*d*/)
 {
     if (g_getenv("TERMINAL9_WINDOW_PLUGIN"))
         return FALSE;
-    GdkModifierType mods = static_cast<GdkModifierType>(
-        ev->state & (GDK_CONTROL_MASK | GDK_SHIFT_MASK | GDK_MOD1_MASK));
-
-    if (mods == (GDK_CONTROL_MASK | GDK_SHIFT_MASK)) {
-        switch (ev->keyval) {
-        case GDK_KEY_T: new_tab();           return TRUE;
-        case GDK_KEY_W: close_current_pane(); return TRUE;
-        case GDK_KEY_Q: gtk_main_quit();     return TRUE;
-        case GDK_KEY_C: do_copy();           return TRUE;
-        case GDK_KEY_V: do_paste();          return TRUE;
-        case GDK_KEY_B: close_child_windows(); return TRUE; // close spawned windows
-        case GDK_KEY_N: close_other_windows(); return TRUE;
-        case GDK_KEY_O: split_h();           return TRUE;
-        case GDK_KEY_E: split_v();           return TRUE;
-        case GDK_KEY_P: show_prefs();        return TRUE;
-        }
+    switch (shortcut_for_event(ev)) {
+    case SC_NEW_TAB:      new_tab();            return TRUE;
+    case SC_NEW_WINDOW:   new_window();         return TRUE;
+    case SC_CLOSE_PANE:   close_current_pane(); return TRUE;
+    case SC_QUIT_WINDOW:  gtk_main_quit();      return TRUE;
+    case SC_SPLIT_H:      split_h();            return TRUE;
+    case SC_SPLIT_V:      split_v();            return TRUE;
+    case SC_FOCUS_PANES:
+        focus_pane(ev->keyval == GDK_KEY_Right || ev->keyval == GDK_KEY_Down ? +1 : -1);
+        return TRUE;
+    case SC_COPY:         do_copy();            return TRUE;
+    case SC_PASTE:        do_paste();           return TRUE;
+    case SC_CLOSE_CHILD:  close_child_windows(); return TRUE;
+    case SC_CLOSE_OTHER:  close_other_windows(); return TRUE;
+    case SC_ZOOM_IN:      zoom_in();            return TRUE;
+    case SC_ZOOM_OUT:     zoom_out();           return TRUE;
+    case SC_ZOOM_RESET:   zoom_reset();         return TRUE;
+    case SC_PREFS:        show_prefs();         return TRUE;
+    case SC_FULLSCREEN:   toggle_fullscreen();  return TRUE;
+    case SC_ROLLUP:       toggle_rollup();      return TRUE;
     }
-    if (mods == (GDK_CONTROL_MASK | GDK_MOD1_MASK)) {
-        switch (ev->keyval) {
-        case GDK_KEY_N: new_window();          return TRUE; // Ctrl+Alt+N new window
-        }
-    }
-    if (mods == GDK_CONTROL_MASK) {
-        switch (ev->keyval) {
-        case GDK_KEY_plus: case GDK_KEY_equal: zoom_in();    return TRUE;
-        case GDK_KEY_minus:                    zoom_out();   return TRUE;
-        case GDK_KEY_0:                        zoom_reset(); return TRUE;
-        }
-    }
-    if (mods == GDK_MOD1_MASK) {           // Alt+Arrow: move focus between panes
-        switch (ev->keyval) {
-        case GDK_KEY_Right: case GDK_KEY_Down: focus_pane(+1); return TRUE;
-        case GDK_KEY_Left:  case GDK_KEY_Up:   focus_pane(-1); return TRUE;
-        }
-    }
-    // (Shift+Arrow selection is handled per-terminal in on_term_key_press,
+    // (arrow-key selection is handled per-terminal in on_term_key_press,
     //  before VTE can consume the keys)
-
-    if (mods == 0 && ev->keyval == GDK_KEY_F12) {
-        toggle_rollup();
-        return TRUE;
-    }
-    if (ev->keyval == GDK_KEY_F11) {
-        toggle_fullscreen();
-        return TRUE;
-    }
     return FALSE;
 }
 
@@ -3610,6 +3818,7 @@ int main(int argc, char **argv)
 #endif
     g_unix_signal_add(SIGUSR1, close_for_ram_restart, nullptr);
     load_appearance();
+    load_shortcuts();
     load_native_plugins();
     register_editor_property();
 

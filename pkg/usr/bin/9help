@@ -1,33 +1,125 @@
 #!/bin/sh
+# Terminal9 help. The shortcut list reflects the user's overrides in
+# ~/.config/terminal9/shortcuts.conf (Help -> Keyboard Shortcuts -> Save).
+CONF="${XDG_CONFIG_HOME:-$HOME/.config}/terminal9/shortcuts.conf"
+
+# sc_lookup <id> <default-accel>: print the saved binding or the default,
+# in gtk accelerator format (<Control><Shift>t).
+sc_lookup() {
+    v=""
+    if [ -f "$CONF" ]; then
+        v=$(sed -n "s/^$1=//p" "$CONF" | head -n1)
+    fi
+    printf '%s' "${v:-$2}"
+}
+
+# sc_pretty <gtk-accel>: "<Control><Shift>t" -> "Ctrl+Shift+T"
+sc_pretty() {
+    out=""
+    for t in $(printf '%s' "$1" | tr '<>' '  '); do
+        case "$t" in
+            Control|Primary) t=Ctrl ;;
+            Shift)        t=Shift ;;
+            Mod1|Alt)     t=Alt ;;
+            Mod4|Super)   t=Super ;;
+            Meta)         t=Meta ;;
+            Hyper)        t=Hyper ;;
+            Release)      continue ;;
+            equal)        t='=' ;;
+            plus)         t='+' ;;
+            minus)        t='-' ;;
+            comma)        t=',' ;;
+            period)       t='.' ;;
+            slash)        t='/' ;;
+            backslash)    t='\' ;;
+            semicolon)    t=';' ;;
+            apostrophe)   t="'" ;;
+            quotedbl)     t='"' ;;
+            grave)        t='`' ;;
+            asciitilde)   t='~' ;;
+            bracketleft)  t='[' ;;
+            bracketright) t=']' ;;
+            underscore)   t='_' ;;
+            colon)        t=':' ;;
+            question)     t='?' ;;
+            exclam)       t='!' ;;
+            at)           t='@' ;;
+            numbersign)   t='#' ;;
+            dollar)       t='$' ;;
+            percent)      t='%' ;;
+            asciicircum)  t='^' ;;
+            ampersand)    t='&' ;;
+            asterisk)     t='*' ;;
+            parenleft)    t='(' ;;
+            parenright)   t=')' ;;
+            less)         t='<' ;;
+            greater)      t='>' ;;
+            bar)          t='|' ;;
+            braceleft)    t='{' ;;
+            braceright)   t='}' ;;
+            space)        t=Space ;;
+            Prior)        t=PageUp ;;
+            Next)         t=PageDown ;;
+        esac
+        case "$t" in
+            ?) t=$(printf '%s' "$t" | tr '[:lower:]' '[:upper:]') ;;
+        esac
+        out="${out:+$out+}$t"
+    done
+    printf '%s' "$out"
+}
+
+# sc_arrow <accel>: arrow-group binding -> "Alt+Arrow"
+sc_arrow() {
+    sc_pretty "$1" | sed 's/\(Right\|Left\|Up\|Down\)$/Arrow/'
+}
+
+# row <id> <default-accel> <description>
+row() {
+    printf '  %-22s %s\n' "$(sc_pretty "$(sc_lookup "$1" "$2")")" "$3"
+}
+
+# arow <id> <default-accel> <description>: arrow-group row
+arow() {
+    printf '  %-22s %s\n' "$(sc_arrow "$(sc_lookup "$1" "$2")")" "$3"
+}
+
 cat <<'HELP'
 Terminal9 keyboard shortcuts and commands
 
 Windows and panes
-  Ctrl+Shift+T       Open a tab
-  Ctrl+Alt+N         Open a window
-  Ctrl+Shift+O       Split side by side
-  Ctrl+Shift+E       Split top and bottom
-  Alt+Arrow          Focus next pane (Right/Down) or previous pane (Left/Up)
-  Ctrl+Shift+W       Close current pane or tab
-  Ctrl+Shift+Q       Quit current window
-  Ctrl+Shift+B       Close windows spawned from this window
-  Ctrl+Shift+N       Close all other Terminal9 windows
-  Ctrl+Shift+P       Open Preferences
-  Ctrl+plus / Ctrl+= Zoom in
-  Ctrl+minus         Zoom out
-  Ctrl+0             Reset zoom
-  F11                Toggle fullscreen
-  F12                Roll up to the title bar or restore
+HELP
+row  new-tab     '<Control><Shift>t' 'Open a tab'
+row  new-window  '<Control><Alt>n'   'Open a window'
+row  split-h     '<Control><Shift>o' 'Split side by side'
+row  split-v     '<Control><Shift>e' 'Split top and bottom'
+arow focus-panes '<Alt>Right'        'Focus next pane (Right/Down) or previous pane (Left/Up)'
+row  close-pane  '<Control><Shift>w' 'Close current pane or tab'
+row  quit-window '<Control><Shift>q' 'Quit current window'
+row  close-child '<Control><Shift>b' 'Close windows spawned from this window'
+row  close-other '<Control><Shift>n' 'Close all other Terminal9 windows'
+row  prefs       '<Control><Shift>p' 'Open Preferences'
+row  zoom-in     '<Control>equal'    'Zoom in'
+row  zoom-out    '<Control>minus'    'Zoom out'
+row  zoom-reset  '<Control>0'        'Reset zoom'
+row  fullscreen  'F11'               'Toggle fullscreen'
+row  rollup      'F12'               'Roll up to the title bar or restore'
+cat <<'HELP'
 
 Selection and Bash input
-  Shift+Arrow        Extend selection; reverse direction to shrink it
-  Esc                Clear selection or cancel a Terminal9 password prompt
-  Ctrl+Shift+C       Copy selection
-  Ctrl+Shift+V       Paste clipboard (Shift+Insert also works)
-  Middle-click       Paste the primary selection
-  Up / Down Arrow    Browse command history
-  Right Arrow        Accept one suggested history character in Bash
-  Enter              Run complete input; continue editing unfinished syntax
+HELP
+arow select-text '<Shift>Right'      'Extend selection; reverse direction to shrink it'
+row  copy        '<Control><Shift>c' 'Copy selection'
+row  paste       '<Control><Shift>v' 'Paste clipboard (Shift+Insert also works)'
+cat <<'HELP'
+  Esc                    Clear selection or cancel a Terminal9 password prompt
+  Middle-click           Paste the primary selection
+  Up / Down Arrow        Browse command history
+  Right Arrow            Accept one suggested history character in Bash
+  Enter                  Run complete input; continue editing unfinished syntax
+
+  Rebind a shortcut: Help -> Keyboard Shortcuts, click a key, press a new
+  combo, Save. Delete removes your overrides and restores the defaults.
 
 Commands
   9help              Show this reference
@@ -46,6 +138,7 @@ Commands
                      Network is on (QEMU NAT); no host folders or GUI are shared
                      Fresh sudo password verification is required
                      Ctrl+C interrupts guest programs; exit shuts down the VM
+  9vm-gui            Replace this pane with a desktop Debian VM in a QEMU window
   9ram               Restart this window in a volatile RAM-backed session
                      Outbound network is on; sudo/apt changes stay in RAM
                      Fresh sudo password verification is required

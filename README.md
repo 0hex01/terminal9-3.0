@@ -100,6 +100,11 @@ isolation. Do not use plugins from sources you do not trust. The separate
 | Copy / paste | Ctrl+Shift+C / Ctrl+Shift+V |
 | Select text | Shift+Arrow |
 
+Every binding above can be redefined in **Help → Keyboard Shortcuts**: click
+a shortcut, press the new key combo, and Save. Overrides are stored in
+`~/.config/terminal9/shortcuts.conf` and take effect immediately; Delete
+removes them and restores the defaults. `9help` reflects your own keys.
+
 Run `9help` in any pane for the full in-app reference.
 
 ## Network approval (new in 2.4)
