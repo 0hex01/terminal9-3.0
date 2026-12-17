@@ -1,6 +1,6 @@
 {
   "name": "@0hex01/terminal9",
-  "version": "2.8.20",
+  "version": "2.8.20-1",
   "description": "A security-hardened Linux terminal emulator",
   "license": "MIT",
   "repository": {
@@ -9,7 +9,7 @@
   },
   "homepage": "https://terminal9.neocities.org",
   "bugs": {
-    "url": "https://github.com/0hex01/terminal9-2.8.17/issues"
+    "url": "https://github.com/0hex01/terminal9-2.8.20/issues"
   },
   "keywords": [
     "terminal",
